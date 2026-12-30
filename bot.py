@@ -600,6 +600,7 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
                     box.set("Profile already filled on server", "✅")
             elif is_upi_used_msg(msg):
                 box.set("UPI already used!", "🚫")
+                tlog("FAIL", f"ph={mask_phone(acc['mobile'])} tag=UPI_ALREADY_USED reason={msg[:180]}")
                 return "FAIL", {
                     "reason": msg,
                     "tag": "UPI ALREADY USED",
@@ -609,6 +610,7 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
                 }
             else:
                 box.set("Save details failed", "❌")
+                tlog("FAIL", f"ph={mask_phone(acc['mobile'])} tag=SAVE_DETAILS_FAILED reason={msg[:180]}")
                 return "FAIL", {
                     "reason": msg,
                     "tag": "SAVE DETAILS FAILED",
