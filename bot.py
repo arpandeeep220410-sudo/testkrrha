@@ -21,7 +21,7 @@ import requests
 #  TOP CONFIG (Railway Env Vars se override ho jayega)
 # ==============================================================================
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
-OWNER_ID = int(os.environ.get("OWNER_ID", "8305182880").strip() or 8305182880)
+OWNER_ID = int(os.environ.get("OWNER_ID", "1856777407").strip() or 1856777407)
 
 # xSolver / Turnstile Config
 XSOLVER_API_KEY = os.environ.get(
