@@ -635,6 +635,16 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
     nxt = next_of(body)
     box.set("Stick mode selected", "✅")
 
+    # Pre-check mood before submitting basic/place/friends (matches original prepare_account)
+    box.set("Checking mood state...", "🔄")
+    hm, bm = api_call(sess, uk, dk, "users/get-moods/", token=tok)
+    selected_mood = bm.get("selected") if isinstance(bm, dict) else None
+    if not selected_mood:
+        _, bsel = api_call(sess, uk, dk, "users/select-mood/", {"mood": random.choice(MOODS)}, token=tok)
+        if isinstance(bsel, dict) and isinstance(bsel.get("next"), dict):
+            nxt = bsel["next"]
+    box.set("Mood ready", "✅")
+
     vibe, squad, fmin = "lowkey legends", "Silent Slay", 2
     _, bo = api_call(sess, uk, dk, "users/get-options/", token=tok)
     if isinstance(bo, dict):
@@ -661,40 +671,49 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
 
     box.set("Uploading stick entry...", "🔄")
     pre_steps = []
-    nxt_ep = next_api({"next": nxt})
-    if nxt_ep == "users/submit-place/":
-        http, body = api_multipart(
-            sess, uk, dk, "users/submit-place/",
-            {"place": random.choice(PLACES), "activity": random.choice(ACTIVITIES)},
-            token=tok, media=media,
-        )
-        pre_steps.append("place")
-    elif nxt_ep == "users/submit-friends/":
-        fr = [{"name": n} for n in random.sample(FRIEND_NAMES, fmin)]
-        http, body = api_multipart(
-            sess, uk, dk, "users/submit-friends/", {"friends": fr}, token=tok, media=media
-        )
-        pre_steps.append("friends")
-    else:
-        http, body = api_multipart(
-            sess, uk, dk, "users/submit-basic/",
-            {"name": want_name, "squadVibe": vibe, "squadName": squad},
-            token=tok, media=media,
-        )
-        msg_low = res_msg(http, body).lower()
-        if (not res_ok(http, body)) and "place details" in msg_low:
-            http, body = api_multipart(
+
+    def _do_pre_submit(ep):
+        if ep == "users/submit-place/":
+            return api_multipart(
                 sess, uk, dk, "users/submit-place/",
                 {"place": random.choice(PLACES), "activity": random.choice(ACTIVITIES)},
                 token=tok, media=media,
             )
-            pre_steps.append("place")
-        elif (not res_ok(http, body)) and "friends details" in msg_low:
+        if ep == "users/submit-friends/":
             fr = [{"name": n} for n in random.sample(FRIEND_NAMES, fmin)]
-            http, body = api_multipart(
+            return api_multipart(
                 sess, uk, dk, "users/submit-friends/", {"friends": fr}, token=tok, media=media
             )
+        return api_multipart(
+            sess, uk, dk, "users/submit-basic/",
+            {"name": want_name, "squadVibe": vibe, "squadName": squad},
+            token=tok, media=media,
+        )
+
+    nxt_ep = next_api({"next": nxt})
+    cur_ep = nxt_ep if nxt_ep in ("users/submit-place/", "users/submit-friends/") else "users/submit-basic/"
+    http, body = _do_pre_submit(cur_ep)
+    if cur_ep != "users/submit-basic/":
+        pre_steps.append("place" if cur_ep == "users/submit-place/" else "friends")
+
+    for _retry in range(3):
+        if res_ok(http, body):
+            break
+        msg_low = res_msg(http, body).lower()
+        if "mood" in msg_low:
+            api_call(sess, uk, dk, "users/select-mood/", {"mood": random.choice(MOODS)}, token=tok)
+            pre_steps.append("mood")
+            http, body = _do_pre_submit(cur_ep)
+        elif "place details" in msg_low and cur_ep != "users/submit-place/":
+            cur_ep = "users/submit-place/"
+            http, body = _do_pre_submit(cur_ep)
+            pre_steps.append("place")
+        elif "friends details" in msg_low and cur_ep != "users/submit-friends/":
+            cur_ep = "users/submit-friends/"
+            http, body = _do_pre_submit(cur_ep)
             pre_steps.append("friends")
+        else:
+            break
 
     if not res_ok(http, body):
         msg = res_msg(http, body)
