@@ -147,6 +147,11 @@ def ensure_user(uid, name="", username=""):
 # ==============================================================================
 #  HELPERS
 # ==============================================================================
+def tlog(tag, msg):
+    ts = time.strftime("%H:%M:%S")
+    print(f"[{ts}] [{tag}] {msg}", flush=True)
+
+
 def esc(s):
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -272,15 +277,15 @@ def new_session(sess, include_master_key=False):
         "regionName": "Bihar",
         "city": "Patna",
     }
-    req_body = {"ipInfo": ip_info}
+    payload = {"ipInfo": ip_info}
     if include_master_key:
         try:
-            req_body["masterKey"] = int(MASTER_KEY)
+            payload["masterKey"] = int(MASTER_KEY)
         except Exception:
-            req_body["masterKey"] = 1709065004
+            payload["masterKey"] = 1709065004
     r = sess.post(
         f"{BASE_URL}/api/users",
-        json=req_body,
+        json=payload,
         headers={
             "Accept": "application/json",
             "Content-Type": "application/json",
@@ -370,7 +375,8 @@ def solve_turnstile(proxy=None):
     key = (DB.get("xsolver_key") or XSOLVER_API_KEY).strip()
     if not key:
         raise RuntimeError("xSolver API key missing")
-    last_err = "xSolver timeout"
+
+    last_err = None
     for attempt in range(1, 4):
         task = {
             "mode": "turnstile",
@@ -393,18 +399,23 @@ def solve_turnstile(proxy=None):
             tlog("TURNSTILE", f"attempt={attempt} net_err={last_err}")
             time.sleep(1.5 * attempt)
             continue
+
         tok = find_token(v)
         if tok:
             return tok
+
         err_txt = str(v)
         last_err = err_txt[:160]
         tlog("TURNSTILE", f"attempt={attempt} err={last_err}")
+
         if "deadline exceeded" in err_txt.lower() or "timeout" in err_txt.lower():
             time.sleep(2 * attempt)
             continue
-        tid = v.get("taskId") or v.get("task_id") or v.get("id") if isinstance(v, dict) else None
+
+        tid = (v.get("taskId") or v.get("task_id") or v.get("id")) if isinstance(v, dict) else None
         if not tid:
             break
+
         deadline = time.time() + 180
         while time.time() < deadline:
             time.sleep(0.8)
@@ -423,6 +434,7 @@ def solve_turnstile(proxy=None):
             if isinstance(vv, dict) and str(vv.get("status", "")).lower() in ("failed", "error"):
                 last_err = str(vv)[:120]
                 break
+
     raise RuntimeError("xSolver error: " + str(last_err))
 
 
@@ -556,7 +568,7 @@ def pick_state_from_server(sess, acc):
                     if isinstance(v, str) and v.strip():
                         names.append(v.strip())
                         break
-    return random.choice(names) if names else "Maharashtra"
+    return random.choice(names) if names else "Bihar"
 
 
 def fetch_server_profile(sess, acc):
@@ -575,6 +587,7 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
 
     box.set("Checking server profile...", "🔄")
     prof = fetch_server_profile(sess, acc)
+    tlog("PROFILE", f"ph={mask_phone(acc['mobile'])} keys={list(prof.keys())[:8] if isinstance(prof, dict) else []}")
     server_upi = str(prof.get("upiId") or prof.get("upi_id") or prof.get("upi") or "").strip()
     server_name = str(prof.get("name") or "").strip()
     server_state = str(prof.get("state") or "").strip()
@@ -586,6 +599,7 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
 
     if server_upi:
         used_default_upi = True
+        tlog("UPI", f"ph={mask_phone(acc['mobile'])} server_upi_found=True")
         box.set(f"Server UPI found: {server_upi} (Default)", "💎")
     else:
         if not user_upi_input:
@@ -648,7 +662,6 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
     nxt = next_of(body)
     box.set("Stick mode selected", "✅")
 
-    # Pre-check mood before submitting basic/place/friends (matches original prepare_account)
     box.set("Checking mood state...", "🔄")
     hm, bm = api_call(sess, uk, dk, "users/get-moods/", token=tok)
     selected_mood = bm.get("selected") if isinstance(bm, dict) else None
@@ -731,8 +744,9 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
     if not res_ok(http, body):
         msg = res_msg(http, body)
         tag = "UPI ALREADY USED" if is_upi_used_msg(msg) else (
-            "DAILY LIMIT REACHED" if is_limit_msg(msg) else "SUBMIT FAILED"
+            "DAILY LIMIT REACHED" if (is_limit_msg(msg) or "participation limit" in msg.lower()) else "SUBMIT FAILED"
         )
+        tlog("SUBMIT_FAIL", f"ph={mask_phone(acc['mobile'])} ep={cur_ep} tag={tag} reason={msg[:200]}")
         box.set(tag, "❌")
         return "FAIL", {
             "reason": msg,
@@ -741,6 +755,7 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
             "mobile": acc["mobile"],
             "elapsed": time.time() - t0,
         }
+    tlog("STICK", f"ph={mask_phone(acc['mobile'])} ep={cur_ep} photo={photo_name} submitted=OK")
     box.set("Stick photo submitted", "✅")
 
     steps = list(pre_steps)
@@ -845,6 +860,7 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
         DB["total_cashback"] = int(DB.get("total_cashback") or 0) + amt_num
         save_db(DB)
 
+    tlog("CLAIM_OK", f"ph={mask_phone(acc['mobile'])} reward={reward_amt} steps={steps} elapsed={time.time()-t0:.1f}s")
     return "OK", {
         "mobile": acc["mobile"],
         "upi": active_upi,
@@ -1183,10 +1199,12 @@ def handle_text(bot, msg):
 
                 box.set("Solving Turnstile captcha...", "🔄")
                 tok = solve_turnstile(proxy=proxy)
+                tlog("TURNSTILE", f"solved len={len(tok)} head={tok[:16]}... proxy={bool(proxy)}")
                 box.set("Captcha solved", "✅")
 
                 box.set(f"Requesting OTP for {mask_phone(ph)}...", "🔄")
                 http, body = api_call(sess, uk, dk, "users/register/", {"mobile": ph, "token": tok}, timeout=35)
+                tlog("REGISTER", f"ph={mask_phone(ph)} http={http} sc={res_sc(http, body)} body={str(body)[:260]}")
                 if not res_ok(http, body):
                     raise RuntimeError(res_msg(http, body))
                 box.set("OTP sent! Enter OTP below:", "📩")
@@ -1507,7 +1525,11 @@ def main():
     except Exception:
         pass
 
-    print("SLAY 2.0 Stick-Only Bot started!", flush=True)
+    with LOCK:
+        p_on = bool(DB.get("proxy_enabled"))
+        p_cnt = len(DB.get("proxies", []))
+        key_set = bool((DB.get("xsolver_key") or XSOLVER_API_KEY).strip())
+    tlog("BOOT", f"SLAY 2.0 Stick-Only Bot started | owner={OWNER_ID} | data_dir={DATA_DIR} | proxy={p_on}({p_cnt}) | xsolver_key={key_set}")
     while True:
         try:
             res = bot.tg("getUpdates", {
