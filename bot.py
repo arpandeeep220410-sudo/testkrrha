@@ -14,7 +14,6 @@ import re
 import string
 import threading
 import time
-from urllib.parse import urlparse
 
 import requests
 
@@ -84,9 +83,9 @@ TG_API = "https://api.telegram.org/bot{}/{}"
 def default_db():
     return {
         "approved": [OWNER_ID],
-        "pending": {},       # str(uid): {name, username, ts}
+        "pending": {},
         "rejected": [],
-        "users": {},         # str(uid): {name, username, upis: [], used_upis: [{upi, mobile, ts}], claims: 0, cashback: 0}
+        "users": {},
         "proxy_enabled": False,  # Default: OFF (bina proxy)
         "proxies": [],
         "photo_idx": 0,
@@ -420,7 +419,6 @@ def solve_turnstile(proxy=None):
 #  STICK PHOTO ROTATION & LIGHT EDIT
 # ==============================================================================
 def get_rotated_stick_photo():
-    """assets/ folder se .jpg/.jpeg/.png photos bari-bari rotate karega."""
     os.makedirs(ASSETS_DIR, exist_ok=True)
     imgs = sorted([
         os.path.join(ASSETS_DIR, f)
@@ -481,7 +479,7 @@ class LiveBox:
         self.chat = chat
         self.msg_id = msg_id
         self.title = title
-        self.steps = []  # list of [label, status_emoji]
+        self.steps = []
 
     def set(self, label, status="🔄"):
         for item in self.steps:
@@ -493,14 +491,11 @@ class LiveBox:
         self.render()
 
     def render(self):
-        lines = [f"<b>⚡ {esc(self.title)}</b>
-<blockquote>"]
+        lines = [f"<b>⚡ {esc(self.title)}</b>", "<blockquote>"]
         for label, status in self.steps:
             lines.append(f"{status} {esc(label)}")
         lines.append("</blockquote>")
-        text = "
-".join(lines)
-        self.msg_id = self.bot.show(self.chat, self.msg_id, text)
+        self.msg_id = self.bot.show(self.chat, self.msg_id, "\n".join(lines))
 
 
 # ==============================================================================
@@ -562,11 +557,6 @@ def fetch_server_profile(sess, acc):
 
 
 def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
-    """
-    Server-driven Stick Claim:
-    - Agar server profile pe UPI already hai -> wahi default use karega.
-    - Nahi hai -> user_upi_input use karega; agar missing ho to ("NEED_UPI", None) return karega.
-    """
     t0 = time.time()
     proxy = pick_proxy()
     sess = make_sess(proxy)
@@ -587,7 +577,6 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
         used_default_upi = True
         box.set(f"Server UPI found: {server_upi} (Default)", "💎")
     else:
-        # Pehli baar hai -> user ki UPI chahiye
         if not user_upi_input:
             box.set("Waiting for UPI ID...", "⏳")
             return "NEED_UPI", None
@@ -601,7 +590,6 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
         msg = res_msg(http, body)
         if not res_ok(http, body):
             if is_already_filled(msg):
-                # Dobara profile fetch karke server UPI uthao
                 prof2 = fetch_server_profile(sess, acc)
                 su2 = str(prof2.get("upiId") or prof2.get("upi_id") or prof2.get("upi") or "").strip()
                 if su2:
@@ -631,7 +619,6 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
         else:
             box.set("Profile & UPI saved", "✅")
 
-    # Select type: stick
     box.set("Selecting stick entry...", "🔄")
     http, body = api_call(sess, uk, dk, "users/select-type/", {"type": "stick"}, token=tok)
     if not res_ok(http, body):
@@ -648,9 +635,8 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
     nxt = next_of(body)
     box.set("Stick mode selected", "✅")
 
-    # Get options (squad / vibe / friends range)
     vibe, squad, fmin = "lowkey legends", "Silent Slay", 2
-    ho, bo = api_call(sess, uk, dk, "users/get-options/", token=tok)
+    _, bo = api_call(sess, uk, dk, "users/get-options/", token=tok)
     if isinstance(bo, dict):
         sv = bo.get("squadVibes")
         names = bo.get("squadNames") or {}
@@ -667,14 +653,12 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
         except Exception:
             fmin = 2
 
-    # Rotate & edit stick photo
     box.set("Preparing stick photo...", "🔄")
     raw_photo, photo_name = get_rotated_stick_photo()
     edited, meta = edit_stick_image(raw_photo)
     media = ("stick.jpg", edited, "image/jpeg")
     box.set(f"Photo ready ({photo_name} · {meta})", "🖼️")
 
-    # Submit basic or friends depending on server's next step
     box.set("Uploading stick entry...", "🔄")
     pre_steps = []
     if next_api({"next": nxt}) == "users/submit-friends/":
@@ -711,7 +695,6 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
         }
     box.set("Stick photo submitted", "✅")
 
-    # Drive server-directed journey (no user prompt for persona/mood/friends)
     steps = list(pre_steps)
     cur = body if isinstance(body, dict) else {}
     logs = []
@@ -784,7 +767,6 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
             break
         cur = b2 if isinstance(b2, dict) else {}
 
-    # Final profile fetch for rewards & rapTag
     box.set("Fetching final reward status...", "💎")
     final_prof = fetch_server_profile(sess, acc)
     reward_amt = body.get("rewardAmount") if isinstance(body, dict) else None
@@ -795,7 +777,6 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
     if reward_amt is None and rewards and isinstance(rewards[0], dict):
         reward_amt = rewards[0].get("amount")
 
-    # Update DB stats (user-wise & global)
     try:
         amt_num = int(float(reward_amt or 0))
     except Exception:
@@ -840,7 +821,7 @@ class Bot:
         self.token = token
         self.sess = requests.Session()
         self.sess.headers.update({"User-Agent": "slay2-stick-bot/2.0"})
-        self.states = {}  # chat_id: {step, pending, acc, ui_msg, box_msg}
+        self.states = {}
 
     def tg(self, method, body):
         url = TG_API.format(self.token, method)
@@ -911,23 +892,18 @@ class Bot:
         with LOCK:
             return int(uid) == OWNER_ID or int(uid) in DB.get("approved", [])
 
-    # --------- Menus
     def main_menu(self, chat, uid, msg_id=0):
         self.set_st(chat, step="idle", pending=None, acc=None)
         u = ensure_user(uid)
-        txt = (
-            "<b>✦ SLAY 2.0 · STICK CLAIM</b>
-"
-            "<blockquote>"
-            f"◈ Claims: <b>{u.get('claims', 0)}</b>
-"
-            f"◈ Cashback: <b>₹{u.get('cashback', 0)}</b>
-"
-            f"◈ Saved UPIs: <b>{len(u.get('upis', []))}</b>"
-            "</blockquote>
-"
-            "Neeche se option chuno:"
-        )
+        txt = "\n".join([
+            "<b>✦ SLAY 2.0 · STICK CLAIM</b>",
+            "<blockquote>",
+            f"◈ Claims: <b>{u.get('claims', 0)}</b>",
+            f"◈ Cashback: <b>₹{u.get('cashback', 0)}</b>",
+            f"◈ Saved UPIs: <b>{len(u.get('upis', []))}</b>",
+            "</blockquote>",
+            "Neeche se option chuno:",
+        ])
         rows = [
             [("🚀 Claim", "claim")],
             [("💳 Set UPI", "set_upi"), ("📋 Used UPI", "used_upi")],
@@ -948,19 +924,15 @@ class Bot:
             tc = DB.get("total_claims", 0)
             tcb = DB.get("total_cashback", 0)
         p_badge = "🟢 ON" if p_on else "🔴 OFF"
-        txt = (
-            "<b>🛡️ ADMIN PANEL</b>
-"
-            "<blockquote>"
-            f"◈ Approved Users: <b>{app_cnt}</b> (Pending: {pen_cnt})
-"
-            f"◈ Total Claims: <b>{tc}</b>
-"
-            f"◈ Total Cashback: <b>₹{tcb}</b>
-"
-            f"◈ Global Proxy: <b>{p_badge}</b> ({p_cnt} saved)"
-            "</blockquote>"
-        )
+        txt = "\n".join([
+            "<b>🛡️ ADMIN PANEL</b>",
+            "<blockquote>",
+            f"◈ Approved Users: <b>{app_cnt}</b> (Pending: {pen_cnt})",
+            f"◈ Total Claims: <b>{tc}</b>",
+            f"◈ Total Cashback: <b>₹{tcb}</b>",
+            f"◈ Global Proxy: <b>{p_badge}</b> ({p_cnt} saved)",
+            "</blockquote>",
+        ])
         rows = [
             [("📊 Global Stats", "adm:stats"), ("👥 Users", "adm:users")],
             [("📢 Broadcast", "adm:broadcast"), (f"🌐 Proxy: {p_badge}", "adm:proxy")],
@@ -976,17 +948,14 @@ class Bot:
             }
             save_db(DB)
         un = f"@{username}" if username else "no username"
-        txt = (
-            "<b>🔔 NEW ACCESS REQUEST</b>
-"
-            "<blockquote>"
-            f"◈ Name: <b>{esc(name)}</b>
-"
-            f"◈ User: {esc(un)}
-"
-            f"◈ ID: <code>{uid}</code>"
-            "</blockquote>"
-        )
+        txt = "\n".join([
+            "<b>🔔 NEW ACCESS REQUEST</b>",
+            "<blockquote>",
+            f"◈ Name: <b>{esc(name)}</b>",
+            f"◈ User: {esc(un)}",
+            f"◈ ID: <code>{uid}</code>",
+            "</blockquote>",
+        ])
         self.send(OWNER_ID, txt, self.kb([
             [("✅ Approve", f"adm:ok:{uid}"), ("❌ Reject", f"adm:no:{uid}")]
         ]))
@@ -997,90 +966,73 @@ class Bot:
 # ==============================================================================
 def build_success_card(res):
     upi_note = " (Default · Server)" if res["used_default_upi"] else ""
-    t = "<b>✨ STICK CLAIM HO GAYA</b>
-
-"
-    t += "<blockquote>"
-    t += f"◈ Number: <code>{mask_phone(res['mobile'])}</code>
-"
-    t += f"◈ UPI: <code>{esc(res['upi'])}</code>{upi_note}
-"
+    lines = [
+        "<b>✨ STICK CLAIM HO GAYA</b>",
+        "",
+        "<blockquote>",
+        f"◈ Number: <code>{mask_phone(res['mobile'])}</code>",
+        f"◈ UPI: <code>{esc(res['upi'])}</code>{upi_note}",
+    ]
     if res.get("rap_tag"):
-        t += f"◈ Rap Tag: <code>{esc(res['rap_tag'])}</code>
-"
-    t += f"◈ Reward: <b>₹{esc(res['reward'])}</b>
-"
+        lines.append(f"◈ Rap Tag: <code>{esc(res['rap_tag'])}</code>")
+    lines.append(f"◈ Reward: <b>₹{esc(res['reward'])}</b>")
     if res.get("entry_no") is not None:
-        t += f"◈ Entry: <b>{esc(res['entry_no'])}</b>
-"
-    t += f"◈ Photo: <code>{esc(res['photo_name'])}</code> ({esc(res['meta'])})"
-    t += "</blockquote>
-"
+        lines.append(f"◈ Entry: <b>{esc(res['entry_no'])}</b>")
+    lines.append(f"◈ Photo: <code>{esc(res['photo_name'])}</code> ({esc(res['meta'])})")
+    lines.append("</blockquote>")
 
     if res.get("steps"):
-        t += "<b>Steps:</b> " + " · ".join(f"{s} ✓" for s in res["steps"]) + "
-"
+        lines.append("<b>Steps:</b> " + " · ".join(f"{s} ✓" for s in res["steps"]))
 
     rws = res.get("rewards") or []
     if rws:
-        t += "
-<b>Rewards:</b>
-"
+        lines.append("")
+        lines.append("<b>Rewards:</b>")
         for r0 in rws[:3]:
             if isinstance(r0, dict):
-                t += f"• {esc(r0.get('flow', 'stick'))} — ₹{esc(r0.get('amount', 0))} ({esc(r0.get('status', ''))})
-"
+                lines.append(f"• {esc(r0.get('flow', 'stick'))} — ₹{esc(r0.get('amount', 0))} ({esc(r0.get('status', ''))})")
 
     if res.get("logs"):
-        t += "
-⚠️ " + esc(" | ".join(res["logs"][:3])) + "
-"
-    t += f"
-⏱ <b>{res['elapsed']:.1f}s</b>"
-    return t
+        lines.append("")
+        lines.append("⚠️ " + esc(" | ".join(res["logs"][:3])))
+    lines.append("")
+    lines.append(f"⏱ <b>{res['elapsed']:.1f}s</b>")
+    return "\n".join(lines)
 
 
 def build_fail_card(res):
-    t = f"<b>🚫 {esc(res.get('tag', 'CLAIM FAILED'))}</b>
-
-"
-    t += "<blockquote>"
-    t += f"◈ Number: <code>{mask_phone(res.get('mobile', ''))}</code>
-"
+    lines = [
+        f"<b>🚫 {esc(res.get('tag', 'CLAIM FAILED'))}</b>",
+        "",
+        "<blockquote>",
+        f"◈ Number: <code>{mask_phone(res.get('mobile', ''))}</code>",
+    ]
     if res.get("upi"):
-        t += f"◈ UPI: <code>{esc(res['upi'])}</code>
-"
-    t += f"◈ Reason: <b>{esc(res.get('reason', 'Unknown server error'))}</b>"
-    t += "</blockquote>
-"
-    t += f"⏱ <b>{res.get('elapsed', 0):.1f}s</b>"
-    return t
+        lines.append(f"◈ UPI: <code>{esc(res['upi'])}</code>")
+    lines.append(f"◈ Reason: <b>{esc(res.get('reason', 'Unknown server error'))}</b>")
+    lines.append("</blockquote>")
+    lines.append(f"⏱ <b>{res.get('elapsed', 0):.1f}s</b>")
+    return "\n".join(lines)
 
 
 def run_claim_thread(bot, chat, uid, box, acc, user_upi=None):
     try:
         status, res = execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=user_upi)
         if status == "NEED_UPI":
-            # User ke saved UPI list me se check karo ya puchho
             u = ensure_user(uid)
             saved_upis = u.get("upis") or []
             bot.set_st(chat, step="claim_upi", acc=acc, box_msg=box.msg_id)
             hint = ""
             if saved_upis:
-                hint = "
-<i>Saved UPIs:</i> " + ", ".join(f"<code>{esc(x)}</code>" for x in saved_upis[:3])
-            bot.show(
-                chat, box.msg_id,
-                "<b>💳 ENTER YOUR UPI ID</b>
-"
-                "<blockquote>Is number pe server par koi UPI set nahi hai.
-"
-                "Cashback ke liye apni UPI ID type karo (e.g. <code>name@ybl</code>).</blockquote>" + hint,
-                bot.kb([[("✖ Cancel", "menu")]]),
-            )
+                hint = "\n<i>Saved UPIs:</i> " + ", ".join(f"<code>{esc(x)}</code>" for x in saved_upis[:3])
+            msg = "\n".join([
+                "<b>💳 ENTER YOUR UPI ID</b>",
+                "<blockquote>Is number pe server par koi UPI set nahi hai.",
+                "Cashback ke liye apni UPI ID type karo (e.g. <code>name@ybl</code>).</blockquote>",
+            ]) + hint
+            bot.show(chat, box.msg_id, msg, bot.kb([[("✖ Cancel", "menu")]]))
             return
         if status == "OK":
-            # Final card — auto delete nahi hoga
             bot.edit(chat, box.msg_id, build_success_card(res), bot.kb([
                 [("🚀 Claim Again", "claim"), ("‹ Menu", "menu")]
             ]))
@@ -1091,8 +1043,7 @@ def run_claim_thread(bot, chat, uid, box, acc, user_upi=None):
     except Exception as e:
         bot.edit(
             chat, box.msg_id,
-            f"<b>❌ ERROR</b>
-<blockquote>{esc(str(e)[:300])}</blockquote>",
+            f"<b>❌ ERROR</b>\n<blockquote>{esc(str(e)[:300])}</blockquote>",
             bot.kb([[("‹ Menu", "menu")]]),
         )
     bot.set_st(chat, step="idle", pending=None, acc=None)
@@ -1112,7 +1063,6 @@ def handle_text(bot, msg):
     ensure_user(uid, name, username)
     low = text.lower()
 
-    # Admin direct command: /approve <tg_id>
     if low.startswith("/approve") and int(uid) == OWNER_ID:
         parts = text.split()
         if len(parts) < 2 or not parts[1].isdigit():
@@ -1125,20 +1075,18 @@ def handle_text(bot, msg):
             DB["pending"].pop(str(target), None)
             save_db(DB)
         bot.send(chat, f"✅ User <code>{target}</code> approved!")
-        bot.send(target, "<b>🎉 Access Approved!</b>
-Ab /start dabao aur claim shuru karo.")
+        bot.send(target, "<b>🎉 Access Approved!</b>\nAb /start dabao aur claim shuru karo.")
         return
 
-    # Access gate
     if not bot.is_approved(uid):
         bot.send_approval_request(uid, name, username)
         bot.send(
             chat,
-            "<b>🔒 Access Pending</b>
-"
-            "<blockquote>Tumhari approval request admin ko bhej di gayi hai.
-"
-            "Approve hote hi yahan message mil jayega.</blockquote>",
+            "\n".join([
+                "<b>🔒 Access Pending</b>",
+                "<blockquote>Tumhari approval request admin ko bhej di gayi hai.",
+                "Approve hote hi yahan message mil jayega.</blockquote>",
+            ]),
         )
         return
 
@@ -1158,7 +1106,6 @@ Ab /start dabao aur claim shuru karo.")
     step = st.get("step", "idle")
     ui = st.get("ui_msg") or 0
 
-    # Auto-delete user input messages during flows
     if step in ("claim_mobile", "claim_otp", "claim_upi", "set_upi", "adm_proxy", "adm_broadcast"):
         bot.delete_msg(chat, mid)
 
@@ -1167,8 +1114,7 @@ Ab /start dabao aur claim shuru karo.")
         if not ph:
             bot.show(
                 chat, ui,
-                "<b>⚠️ Invalid Number</b>
-<blockquote>10-digit Indian mobile number bhejo (e.g. 9876543210).</blockquote>",
+                "<b>⚠️ Invalid Number</b>\n<blockquote>10-digit Indian mobile number bhejo (e.g. 9876543210).</blockquote>",
                 bot.kb([[("✖ Cancel", "menu")]]),
             )
             return
@@ -1201,17 +1147,18 @@ Ab /start dabao aur claim shuru karo.")
                 }, ui_msg=box.msg_id)
                 bot.show(
                     chat, box.msg_id,
-                    f"<b>📩 OTP Sent</b>
-<blockquote>Number: <code>{ph}</code>
-SMS/WhatsApp par aaya hua 4–6 digit OTP bhejo.</blockquote>",
+                    "\n".join([
+                        "<b>📩 OTP Sent</b>",
+                        f"<blockquote>Number: <code>{ph}</code>",
+                        "SMS/WhatsApp par aaya hua 4–6 digit OTP bhejo.</blockquote>",
+                    ]),
                     bot.kb([[("✖ Cancel", "menu")]]),
                 )
             except Exception as e:
                 bot.set_st(chat, step="idle")
                 bot.show(
                     chat, box.msg_id,
-                    f"<b>🚫 OTP FAILED</b>
-<blockquote>Reason: <b>{esc(str(e)[:280])}</b></blockquote>",
+                    f"<b>🚫 OTP FAILED</b>\n<blockquote>Reason: <b>{esc(str(e)[:280])}</b></blockquote>",
                     bot.kb([[("🔁 Try Again", "claim"), ("‹ Menu", "menu")]]),
                 )
 
@@ -1224,8 +1171,7 @@ SMS/WhatsApp par aaya hua 4–6 digit OTP bhejo.</blockquote>",
         if not pending or not (4 <= len(otp) <= 6):
             bot.show(
                 chat, ui,
-                "<b>⚠️ Invalid OTP</b>
-<blockquote>4–6 digit ka OTP bhejo.</blockquote>",
+                "<b>⚠️ Invalid OTP</b>\n<blockquote>4–6 digit ka OTP bhejo.</blockquote>",
                 bot.kb([[("✖ Cancel", "menu")]]),
             )
             return
@@ -1253,7 +1199,6 @@ SMS/WhatsApp par aaya hua 4–6 digit OTP bhejo.</blockquote>",
                     "token": tok,
                 }
                 box.set("OTP verified", "✅")
-                # Check if user has a default saved UPI (still server-first!)
                 u = ensure_user(uid)
                 auto_upi = u["upis"][0] if u.get("upis") else None
                 run_claim_thread(bot, chat, uid, box, acc, user_upi=auto_upi)
@@ -1261,9 +1206,11 @@ SMS/WhatsApp par aaya hua 4–6 digit OTP bhejo.</blockquote>",
                 bot.set_st(chat, step="claim_otp", ui_msg=box.msg_id)
                 bot.show(
                     chat, box.msg_id,
-                    f"<b>⚠️ OTP Error</b>
-<blockquote>{esc(str(e)[:240])}
-Dobara sahi OTP bhejo.</blockquote>",
+                    "\n".join([
+                        "<b>⚠️ OTP Error</b>",
+                        f"<blockquote>{esc(str(e)[:240])}",
+                        "Dobara sahi OTP bhejo.</blockquote>",
+                    ]),
                     bot.kb([[("✖ Cancel", "menu")]]),
                 )
 
@@ -1274,8 +1221,7 @@ Dobara sahi OTP bhejo.</blockquote>",
         if not is_valid_upi(text):
             bot.show(
                 chat, ui,
-                "<b>⚠️ Invalid UPI ID</b>
-<blockquote>Sahi UPI format bhejo (e.g. <code>rahul@ybl</code>).</blockquote>",
+                "<b>⚠️ Invalid UPI ID</b>\n<blockquote>Sahi UPI format bhejo (e.g. <code>rahul@ybl</code>).</blockquote>",
                 bot.kb([[("✖ Cancel", "menu")]]),
             )
             return
@@ -1297,8 +1243,7 @@ Dobara sahi OTP bhejo.</blockquote>",
         if not valid:
             bot.show(
                 chat, ui,
-                "<b>⚠️ Invalid UPI</b>
-<blockquote>Ek ya zyada valid UPI ID bhejo (e.g. <code>name@ybl</code>).</blockquote>",
+                "<b>⚠️ Invalid UPI</b>\n<blockquote>Ek ya zyada valid UPI ID bhejo (e.g. <code>name@ybl</code>).</blockquote>",
                 bot.kb([[("‹ Menu", "menu")]]),
             )
             return
@@ -1311,8 +1256,7 @@ Dobara sahi OTP bhejo.</blockquote>",
         bot.set_st(chat, step="idle")
         bot.show(
             chat, ui,
-            f"<b>✅ {len(valid)} UPI Saved!</b>
-<blockquote>Default: <code>{esc(valid[0])}</code></blockquote>",
+            f"<b>✅ {len(valid)} UPI Saved!</b>\n<blockquote>Default: <code>{esc(valid[0])}</code></blockquote>",
             bot.kb([[("🚀 Claim", "claim"), ("‹ Menu", "menu")]]),
         )
         return
@@ -1330,14 +1274,12 @@ Dobara sahi OTP bhejo.</blockquote>",
             targets = list(DB.get("approved", []))
         sent = 0
         for tid in targets:
-            if bot.send(tid, f"<b>📢 Announcement</b>
-<blockquote>{esc(text)}</blockquote>"):
+            if bot.send(tid, f"<b>📢 Announcement</b>\n<blockquote>{esc(text)}</blockquote>"):
                 sent += 1
         bot.set_st(chat, step="idle")
         bot.show(
             chat, ui,
-            f"<b>✅ Broadcast Done</b>
-<blockquote>Sent to <b>{sent}/{len(targets)}</b> users.</blockquote>",
+            f"<b>✅ Broadcast Done</b>\n<blockquote>Sent to <b>{sent}/{len(targets)}</b> users.</blockquote>",
             bot.kb([[("‹ Admin", "admin")]]),
         )
         return
@@ -1361,8 +1303,7 @@ def handle_cb(bot, cb):
             DB["pending"].pop(str(target), None)
             save_db(DB)
         bot.edit(chat, mid, f"✅ Approved user <code>{target}</code>")
-        bot.send(target, "<b>🎉 Access Approved!</b>
-Ab /start dabao.")
+        bot.send(target, "<b>🎉 Access Approved!</b>\nAb /start dabao.")
         return
 
     if data.startswith("adm:no:") and int(uid) == OWNER_ID:
@@ -1384,23 +1325,27 @@ Ab /start dabao.")
         bot.set_st(chat, step="claim_mobile", ui_msg=mid)
         bot.show(
             chat, mid,
-            "<b>🚀 STICK CLAIM</b>
-<blockquote>Apna 10-digit mobile number bhejo.
-(OTP verify hote hi auto stick claim chalega.)</blockquote>",
+            "\n".join([
+                "<b>🚀 STICK CLAIM</b>",
+                "<blockquote>Apna 10-digit mobile number bhejo.",
+                "(OTP verify hote hi auto stick claim chalega.)</blockquote>",
+            ]),
             bot.kb([[("✖ Cancel", "menu")]]),
         )
     elif data == "set_upi":
         u = ensure_user(uid)
-        cur = "
-".join(f"• <code>{esc(x)}</code>" for x in (u.get("upis") or [])[:5]) or "<i>None saved</i>"
+        cur = "\n".join(f"• <code>{esc(x)}</code>" for x in (u.get("upis") or [])[:5]) or "<i>None saved</i>"
         bot.set_st(chat, step="set_upi", ui_msg=mid)
         bot.show(
             chat, mid,
-            f"<b>💳 SET UPI</b>
-<blockquote>Apni default UPI ID bhejo (newline/comma se multiple).
-
-<b>Saved:</b>
-{cur}</blockquote>",
+            "\n".join([
+                "<b>💳 SET UPI</b>",
+                "<blockquote>Apni default UPI ID bhejo (newline/comma se multiple).",
+                "",
+                "<b>Saved:</b>",
+                cur,
+                "</blockquote>",
+            ]),
             bot.kb([[("🗑 Clear UPIs", "clear_upi")], [("‹ Menu", "menu")]]),
         )
     elif data == "clear_upi":
@@ -1412,32 +1357,26 @@ Ab /start dabao.")
         u = ensure_user(uid)
         used = u.get("used_upis") or []
         if not used:
-            txt = "<b>📋 USED UPIs</b>
-<blockquote>Abhi tak koi UPI use nahi hui.</blockquote>"
+            txt = "<b>📋 USED UPIs</b>\n<blockquote>Abhi tak koi UPI use nahi hui.</blockquote>"
         else:
             lines = [
                 f"• <code>{esc(x['upi'])}</code> — {mask_phone(x['mobile'])} (₹{x.get('amount', 0)})"
                 for x in used[-15:][::-1]
             ]
-            txt = "<b>📋 USED UPIs</b>
-<blockquote>" + "
-".join(lines) + "</blockquote>"
+            txt = "<b>📋 USED UPIs</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>"
         bot.show(chat, mid, txt, bot.kb([[("‹ Menu", "menu")]]))
     elif data == "my_stats":
         u = ensure_user(uid)
-        txt = (
-            "<b>📊 MY STATS</b>
-<blockquote>"
-            f"◈ Total Claims: <b>{u.get('claims', 0)}</b>
-"
-            f"◈ Total Cashback: <b>₹{u.get('cashback', 0)}</b>
-"
-            f"◈ Used UPIs: <b>{len(u.get('used_upis', []))}</b>"
-            "</blockquote>"
-        )
+        txt = "\n".join([
+            "<b>📊 MY STATS</b>",
+            "<blockquote>",
+            f"◈ Total Claims: <b>{u.get('claims', 0)}</b>",
+            f"◈ Total Cashback: <b>₹{u.get('cashback', 0)}</b>",
+            f"◈ Used UPIs: <b>{len(u.get('used_upis', []))}</b>",
+            "</blockquote>",
+        ])
         bot.show(chat, mid, txt, bot.kb([[("‹ Menu", "menu")]]))
 
-    # Admin Panel
     elif data == "admin" and int(uid) == OWNER_ID:
         bot.admin_menu(chat, mid)
     elif data == "adm:stats" and int(uid) == OWNER_ID:
@@ -1450,37 +1389,30 @@ Ab /start dabao.")
             tc = DB.get("total_claims", 0)
             tcb = DB.get("total_cashback", 0)
         lines = [
-            f"<b>📊 GLOBAL STATS</b>
-<blockquote>◈ Total Claims: <b>{tc}</b>
-◈ Total Cashback: <b>₹{tcb}</b></blockquote>
-<b>Top Users:</b>"
+            "<b>📊 GLOBAL STATS</b>",
+            f"<blockquote>◈ Total Claims: <b>{tc}</b>\n◈ Total Cashback: <b>₹{tcb}</b></blockquote>",
+            "<b>Top Users:</b>",
         ]
         for k, u in users_sorted[:15]:
             lines.append(f"• {esc(u.get('name', k))} (<code>{k}</code>): <b>{u.get('claims', 0)}</b> claims · <b>₹{u.get('cashback', 0)}</b>")
-        bot.show(chat, mid, "
-".join(lines), bot.kb([[("‹ Admin", "admin")]]))
+        bot.show(chat, mid, "\n".join(lines), bot.kb([[("‹ Admin", "admin")]]))
     elif data == "adm:users" and int(uid) == OWNER_ID:
         with LOCK:
             app_list = list(DB.get("approved", []))
-        lines = [f"<b>👥 APPROVED USERS ({len(app_list)})</b>
-<blockquote>" + "
-".join(f"• <code>{x}</code>" for x in app_list[:40]) + "</blockquote>"]
-        lines.append("
-<i>Direct approve command:</i> <code>/approve &lt;tg_id&gt;</code>")
-        bot.show(chat, mid, "
-".join(lines), bot.kb([[("‹ Admin", "admin")]]))
+        lines = [f"<b>👥 APPROVED USERS ({len(app_list)})</b>", "<blockquote>"]
+        lines.extend(f"• <code>{x}</code>" for x in app_list[:40])
+        lines.append("</blockquote>")
+        lines.append("\n<i>Direct approve command:</i> <code>/approve &lt;tg_id&gt;</code>")
+        bot.show(chat, mid, "\n".join(lines), bot.kb([[("‹ Admin", "admin")]]))
     elif data == "adm:broadcast" and int(uid) == OWNER_ID:
         bot.set_st(chat, step="adm_broadcast", ui_msg=mid)
-        bot.show(chat, mid, "<b>📢 BROADCAST</b>
-<blockquote>Message bhejo jo sab approved users ko jaye.</blockquote>", bot.kb([[("✖ Cancel", "admin")]]))
+        bot.show(chat, mid, "<b>📢 BROADCAST</b>\n<blockquote>Message bhejo jo sab approved users ko jaye.</blockquote>", bot.kb([[("✖ Cancel", "admin")]]))
     elif data == "adm:proxy" and int(uid) == OWNER_ID:
         with LOCK:
             p_on = bool(DB.get("proxy_enabled"))
             p_cnt = len(DB.get("proxies", []))
         badge = "🟢 ON" if p_on else "🔴 OFF"
-        txt = f"<b>🌐 GLOBAL PROXY</b>
-<blockquote>Status: <b>{badge}</b>
-Saved Proxies: <b>{p_cnt}</b></blockquote>"
+        txt = f"<b>🌐 GLOBAL PROXY</b>\n<blockquote>Status: <b>{badge}</b>\nSaved Proxies: <b>{p_cnt}</b></blockquote>"
         bot.show(chat, mid, txt, bot.kb([
             [(f"Toggle ({'Turn OFF' if p_on else 'Turn ON'})", "adm:proxy_toggle")],
             [("➕ Add Proxies", "adm:proxy_add"), ("🗑 Clear All", "adm:proxy_clear")],
@@ -1493,8 +1425,7 @@ Saved Proxies: <b>{p_cnt}</b></blockquote>"
         handle_cb(bot, {**cb, "data": "adm:proxy"})
     elif data == "adm:proxy_add" and int(uid) == OWNER_ID:
         bot.set_st(chat, step="adm_proxy", ui_msg=mid)
-        bot.show(chat, mid, "<b>➕ ADD PROXIES</b>
-<blockquote>Ek line me ek proxy bhejo (http://user:pass@ip:port ya ip:port).</blockquote>", bot.kb([[("✖ Cancel", "adm:proxy")]]))
+        bot.show(chat, mid, "<b>➕ ADD PROXIES</b>\n<blockquote>Ek line me ek proxy bhejo (http://user:pass@ip:port ya ip:port).</blockquote>", bot.kb([[("✖ Cancel", "adm:proxy")]]))
     elif data == "adm:proxy_clear" and int(uid) == OWNER_ID:
         with LOCK:
             DB["proxies"] = []
