@@ -661,7 +661,15 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
 
     box.set("Uploading stick entry...", "🔄")
     pre_steps = []
-    if next_api({"next": nxt}) == "users/submit-friends/":
+    nxt_ep = next_api({"next": nxt})
+    if nxt_ep == "users/submit-place/":
+        http, body = api_multipart(
+            sess, uk, dk, "users/submit-place/",
+            {"place": random.choice(PLACES), "activity": random.choice(ACTIVITIES)},
+            token=tok, media=media,
+        )
+        pre_steps.append("place")
+    elif nxt_ep == "users/submit-friends/":
         fr = [{"name": n} for n in random.sample(FRIEND_NAMES, fmin)]
         http, body = api_multipart(
             sess, uk, dk, "users/submit-friends/", {"friends": fr}, token=tok, media=media
@@ -673,7 +681,15 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
             {"name": want_name, "squadVibe": vibe, "squadName": squad},
             token=tok, media=media,
         )
-        if (not res_ok(http, body)) and "friends details" in res_msg(http, body).lower():
+        msg_low = res_msg(http, body).lower()
+        if (not res_ok(http, body)) and "place details" in msg_low:
+            http, body = api_multipart(
+                sess, uk, dk, "users/submit-place/",
+                {"place": random.choice(PLACES), "activity": random.choice(ACTIVITIES)},
+                token=tok, media=media,
+            )
+            pre_steps.append("place")
+        elif (not res_ok(http, body)) and "friends details" in msg_low:
             fr = [{"name": n} for n in random.sample(FRIEND_NAMES, fmin)]
             http, body = api_multipart(
                 sess, uk, dk, "users/submit-friends/", {"friends": fr}, token=tok, media=media
