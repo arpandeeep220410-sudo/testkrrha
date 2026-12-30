@@ -37,8 +37,8 @@ TS_ACTION = "register"
 BASE_URL = "https://www.sypairap.com"
 MASTER_KEY = os.environ.get("MASTER_KEY", "1709065004").strip()
 UA = (
-    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+    "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36"
 )
 
 # Paths (Railway Volume ho to DATA_DIR=/data set kar dena)
@@ -266,22 +266,21 @@ def is_upi_used_msg(msg):
     return "upi" in m and any(k in m for k in ("already", "used", "exist", "registered", "duplicate", "limit"))
 
 
-def new_session(sess):
+def new_session(sess, include_master_key=False):
     ip_info = {
-        "as": "AS24560 Bharti Airtel Ltd., Telemedia Services",
-        "city": "Mumbai", "country": "India", "countryCode": "IN",
-        "isp": "Bharti Airtel", "lat": 19.0760, "lon": 72.8777,
-        "org": "Bharti Airtel Ltd", "query": "0.0.0.0",
-        "region": "MH", "regionName": "Maharashtra",
-        "status": "success", "timezone": "Asia/Kolkata", "zip": "400001",
+        "countryCode": "IN",
+        "regionName": "Bihar",
+        "city": "Patna",
     }
-    try:
-        mk = int(MASTER_KEY)
-    except Exception:
-        mk = 1709065004
+    req_body = {"ipInfo": ip_info}
+    if include_master_key:
+        try:
+            req_body["masterKey"] = int(MASTER_KEY)
+        except Exception:
+            req_body["masterKey"] = 1709065004
     r = sess.post(
         f"{BASE_URL}/api/users",
-        json={"ipInfo": ip_info, "masterKey": mk},
+        json=req_body,
         headers={
             "Accept": "application/json",
             "Content-Type": "application/json",
@@ -371,48 +370,60 @@ def solve_turnstile(proxy=None):
     key = (DB.get("xsolver_key") or XSOLVER_API_KEY).strip()
     if not key:
         raise RuntimeError("xSolver API key missing")
-    task = {
-        "mode": "turnstile",
-        "url": TURNSTILE_URL,
-        "sitekey": TURNSTILE_SITEKEY,
-        "action": TS_ACTION,
-    }
-    if proxy:
-        task["proxy"] = proxy
-    r = requests.post(
-        f"{XSOLVER_BASE_URL}/task",
-        json=task,
-        headers={"X-Api-Key": key, "Content-Type": "application/json"},
-        timeout=200,
-    )
-    try:
-        v = r.json()
-    except Exception:
-        v = {"http": r.status_code, "text": r.text[:200]}
-    tok = find_token(v)
-    if tok:
-        return tok
-    tid = v.get("taskId") or v.get("task_id") or v.get("id") if isinstance(v, dict) else None
-    if not tid:
-        raise RuntimeError("xSolver error: " + str(v)[:160])
-    deadline = time.time() + 180
-    while time.time() < deadline:
-        time.sleep(0.8)
-        rr = requests.get(
-            f"{XSOLVER_BASE_URL}/task/{tid}",
-            headers={"X-Api-Key": key},
-            timeout=35,
-        )
+    last_err = "xSolver timeout"
+    for attempt in range(1, 4):
+        task = {
+            "mode": "turnstile",
+            "url": TURNSTILE_URL,
+            "sitekey": TURNSTILE_SITEKEY,
+            "action": TS_ACTION,
+        }
+        if proxy:
+            task["proxy"] = proxy
         try:
-            vv = rr.json()
-        except Exception:
-            vv = {}
-        tok = find_token(vv)
+            r = requests.post(
+                f"{XSOLVER_BASE_URL}/task",
+                json=task,
+                headers={"X-Api-Key": key, "Content-Type": "application/json"},
+                timeout=200,
+            )
+            v = r.json()
+        except Exception as e:
+            last_err = str(e)[:160]
+            tlog("TURNSTILE", f"attempt={attempt} net_err={last_err}")
+            time.sleep(1.5 * attempt)
+            continue
+        tok = find_token(v)
         if tok:
             return tok
-        if isinstance(vv, dict) and str(vv.get("status", "")).lower() in ("failed", "error"):
-            raise RuntimeError("xSolver failed: " + str(vv)[:120])
-    raise RuntimeError("xSolver timeout")
+        err_txt = str(v)
+        last_err = err_txt[:160]
+        tlog("TURNSTILE", f"attempt={attempt} err={last_err}")
+        if "deadline exceeded" in err_txt.lower() or "timeout" in err_txt.lower():
+            time.sleep(2 * attempt)
+            continue
+        tid = v.get("taskId") or v.get("task_id") or v.get("id") if isinstance(v, dict) else None
+        if not tid:
+            break
+        deadline = time.time() + 180
+        while time.time() < deadline:
+            time.sleep(0.8)
+            try:
+                rr = requests.get(
+                    f"{XSOLVER_BASE_URL}/task/{tid}",
+                    headers={"X-Api-Key": key},
+                    timeout=35,
+                )
+                vv = rr.json()
+            except Exception:
+                continue
+            tok = find_token(vv)
+            if tok:
+                return tok
+            if isinstance(vv, dict) and str(vv.get("status", "")).lower() in ("failed", "error"):
+                last_err = str(vv)[:120]
+                break
+    raise RuntimeError("xSolver error: " + str(last_err))
 
 
 # ==============================================================================
