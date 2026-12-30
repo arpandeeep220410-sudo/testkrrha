@@ -23,7 +23,7 @@ import requests
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 OWNER_ID = int(os.environ.get("OWNER_ID", "1856777407").strip() or 1856777407)
 
-# xSolver / Turnstile Config
+# xSolver / Turnstile Config (yahan se seedha change kar sakte ho)
 XSOLVER_API_KEY = os.environ.get(
     "XSOLVER_API_KEY", "44a182260eeb2289e5d424d93a68f2bf"
 ).strip()
@@ -31,19 +31,35 @@ XSOLVER_BASE_URL = os.environ.get(
     "XSOLVER_BASE_URL", "https://api.xsolve.me"
 ).strip().rstrip("/")
 TURNSTILE_SITEKEY = "0x4AAAAAAGOdLORBvPswyoNd"
-TURNSTILE_URL = "https://www.sypairap.com/register"
-TURNSTILE_ALT_URL = "https://www.sypairap.com/login"
+TURNSTILE_URL = "https://www.sypairap.com/login"
 TS_ACTION = "register"
 
 BASE_URL = "https://www.sypairap.com"
-MASTER_KEY = os.environ.get("MASTER_KEY", "1709065004").strip()
-
-# HAR-aligned Edge 159 Mobile UA & Client Hints
+MASTER_KEY = os.environ.get("MASTER_KEY", "").strip()
 UA = (
     "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Edg/159.0.0.0 Mobile Safari/537.36"
+    "(KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36"
 )
-SEC_CH_UA = '"Microsoft Edge";v="159", "Not/A)Brand";v="8", "Chromium";v="159"'
+
+INDIAN_CITIES = [
+    ("IN", "Maharashtra", "Mumbai"),
+    ("IN", "Delhi", "New Delhi"),
+    ("IN", "Karnataka", "Bengaluru"),
+    ("IN", "West Bengal", "Kolkata"),
+    ("IN", "Telangana", "Hyderabad"),
+    ("IN", "Tamil Nadu", "Chennai"),
+    ("IN", "Gujarat", "Ahmedabad"),
+    ("IN", "Rajasthan", "Jaipur"),
+]
+
+ENDPOINT_REFERERS = {
+    "users/click-track/": f"{BASE_URL}/",
+    "users/register/": f"{BASE_URL}/login",
+    "users/resend-otp/": f"{BASE_URL}/verify-otp",
+    "users/verify-otp/": f"{BASE_URL}/verify-otp",
+    "users/get-states/": f"{BASE_URL}/register",
+    "users/save-details/": f"{BASE_URL}/register",
+}
 
 # Paths (Railway Volume ho to DATA_DIR=/data set kar dena)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -90,7 +106,7 @@ def default_db():
         "pending": {},
         "rejected": [],
         "users": {},
-        "proxy_enabled": False,
+        "proxy_enabled": False,  # Default: OFF (bina proxy)
         "proxies": [],
         "photo_idx": 0,
         "xsolver_key": XSOLVER_API_KEY,
@@ -151,11 +167,6 @@ def ensure_user(uid, name="", username=""):
 # ==============================================================================
 #  HELPERS
 # ==============================================================================
-def tlog(tag, msg):
-    ts = time.strftime("%H:%M:%S")
-    print(f"[{ts}] [{tag}] {msg}", flush=True)
-
-
 def esc(s):
     return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -199,32 +210,13 @@ def make_sess(proxy=None):
     return s
 
 
-def base_headers(referer="/", is_json=True):
-    h = {
-        "Accept": "application/json",
-        "Accept-Language": "en-US,en;q=0.9,en-IN;q=0.8",
-        "User-Agent": UA,
-        "Origin": BASE_URL,
-        "Referer": BASE_URL + (referer if str(referer).startswith("/") else "/" + str(referer)),
-        "sec-ch-ua": SEC_CH_UA,
-        "sec-ch-ua-mobile": "?1",
-        "sec-ch-ua-platform": '"Android"',
-        "Sec-Fetch-Dest": "empty",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Site": "same-origin",
-    }
-    if is_json:
-        h["Content-Type"] = "application/json"
-    return h
-
-
 # ==============================================================================
 #  API SIGNING & HELPERS
 # ==============================================================================
 def sign_payload(payload, user_key, data_key):
     t = int(time.time() * 1000)
     n = dict(payload or {})
-    n["userKey"] = str(user_key)
+    n["userKey"] = user_key
     n["t"] = t
     r = base64.b64encode(json.dumps(n, separators=(",", ":")).encode()).decode()
     i = base64.b64encode(str(t).encode()).decode()
@@ -247,8 +239,7 @@ def decode_body(text):
     resp = v.get("resp")
     if isinstance(resp, str) and resp:
         try:
-            pad = "=" * ((4 - len(resp) % 4) % 4)
-            inner = json.loads(base64.b64decode(resp + pad).decode("utf-8", "replace"))
+            inner = json.loads(base64.b64decode(resp).decode("utf-8", "replace"))
             if isinstance(inner, dict):
                 return inner
         except Exception:
@@ -295,22 +286,30 @@ def is_upi_used_msg(msg):
     return "upi" in m and any(k in m for k in ("already", "used", "exist", "registered", "duplicate", "limit"))
 
 
-def new_session(sess, include_master_key=False):
-    ip_info = {
-        "countryCode": "IN",
-        "regionName": "Bihar",
-        "city": "Patna",
+def new_session(sess):
+    cc, reg, city = random.choice(INDIAN_CITIES)
+    req_body = {
+        "ipInfo": {
+            "countryCode": cc,
+            "regionName": reg,
+            "city": city,
+        }
     }
-    payload = {"ipInfo": ip_info}
-    if include_master_key:
+    if MASTER_KEY:
         try:
-            payload["masterKey"] = int(MASTER_KEY)
+            req_body["masterKey"] = int(MASTER_KEY)
         except Exception:
-            payload["masterKey"] = 1709065004
+            pass
     r = sess.post(
         f"{BASE_URL}/api/users",
-        json=payload,
-        headers=base_headers(referer="/", is_json=True),
+        json=req_body,
+        headers={
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "User-Agent": UA,
+            "Origin": BASE_URL,
+            "Referer": BASE_URL + "/",
+        },
         timeout=25,
     )
     if r.status_code not in (200, 201):
@@ -323,13 +322,18 @@ def new_session(sess, include_master_key=False):
     return uk, dk
 
 
-def api_call(sess, user_key, data_key, endpoint, payload=None, token=None, timeout=25, referer="/"):
-    uk = str(user_key)
-    url = f"{BASE_URL}/api/{endpoint}{uk}"
-    headers = base_headers(referer=referer, is_json=True)
+def api_call(sess, user_key, data_key, endpoint, payload=None, token=None, timeout=25):
+    url = f"{BASE_URL}/api/{endpoint}{user_key}"
+    headers = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "User-Agent": UA,
+        "Origin": BASE_URL,
+        "Referer": ENDPOINT_REFERERS.get(endpoint, BASE_URL + "/"),
+    }
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    body = {"data": sign_payload(payload or {}, uk, data_key)}
+    body = {"data": sign_payload(payload or {}, user_key, data_key)}
     try:
         r = sess.post(url, json=body, headers=headers, timeout=timeout)
         return r.status_code, decode_body(r.text)
@@ -337,13 +341,17 @@ def api_call(sess, user_key, data_key, endpoint, payload=None, token=None, timeo
         return 0, {"message": f"Network error: {str(e)[:180]}"}
 
 
-def api_multipart(sess, user_key, data_key, endpoint, payload, token=None, timeout=35, media=None, referer="/create"):
-    uk = str(user_key)
-    url = f"{BASE_URL}/api/{endpoint}{uk}"
-    headers = base_headers(referer=referer, is_json=False)
+def api_multipart(sess, user_key, data_key, endpoint, payload, token=None, timeout=35, media=None):
+    url = f"{BASE_URL}/api/{endpoint}{user_key}"
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": UA,
+        "Origin": BASE_URL,
+        "Referer": ENDPOINT_REFERERS.get(endpoint, BASE_URL + "/"),
+    }
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    d = sign_payload(payload or {}, uk, data_key)
+    d = sign_payload(payload or {}, user_key, data_key)
     files = {"data": (None, d)}
     if media:
         fn, bts, ctype = media[0], media[1], (media[2] if len(media) > 2 else "image/jpeg")
@@ -384,69 +392,48 @@ def solve_turnstile(proxy=None):
     key = (DB.get("xsolver_key") or XSOLVER_API_KEY).strip()
     if not key:
         raise RuntimeError("xSolver API key missing")
-
-    urls = [TURNSTILE_URL, TURNSTILE_ALT_URL]
-    last_err = None
-    for attempt in range(1, 4):
-        target_url = urls[(attempt - 1) % len(urls)]
-        task = {
-            "mode": "turnstile",
-            "url": target_url,
-            "sitekey": TURNSTILE_SITEKEY,
-            "action": TS_ACTION,
-        }
-        if proxy:
-            task["proxy"] = proxy
+    task = {
+        "mode": "turnstile",
+        "url": TURNSTILE_URL,
+        "sitekey": TURNSTILE_SITEKEY,
+        "action": TS_ACTION,
+    }
+    if proxy:
+        task["proxy"] = proxy
+    r = requests.post(
+        f"{XSOLVER_BASE_URL}/task",
+        json=task,
+        headers={"X-Api-Key": key, "Content-Type": "application/json"},
+        timeout=200,
+    )
+    try:
+        v = r.json()
+    except Exception:
+        v = {"http": r.status_code, "text": r.text[:200]}
+    tok = find_token(v)
+    if tok:
+        return tok
+    tid = v.get("taskId") or v.get("task_id") or v.get("id") if isinstance(v, dict) else None
+    if not tid:
+        raise RuntimeError("xSolver error: " + str(v)[:160])
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        time.sleep(0.8)
+        rr = requests.get(
+            f"{XSOLVER_BASE_URL}/task/{tid}",
+            headers={"X-Api-Key": key},
+            timeout=35,
+        )
         try:
-            r = requests.post(
-                f"{XSOLVER_BASE_URL}/task",
-                json=task,
-                headers={"X-Api-Key": key, "Content-Type": "application/json"},
-                timeout=200,
-            )
-            v = r.json()
-        except Exception as e:
-            last_err = str(e)[:160]
-            tlog("TURNSTILE", f"attempt={attempt} url={target_url} net_err={last_err}")
-            time.sleep(1.5 * attempt)
-            continue
-
-        tok = find_token(v)
+            vv = rr.json()
+        except Exception:
+            vv = {}
+        tok = find_token(vv)
         if tok:
             return tok
-
-        err_txt = str(v)
-        last_err = err_txt[:160]
-        tlog("TURNSTILE", f"attempt={attempt} url={target_url} err={last_err}")
-
-        if "deadline exceeded" in err_txt.lower() or "timeout" in err_txt.lower():
-            time.sleep(2 * attempt)
-            continue
-
-        tid = (v.get("taskId") or v.get("task_id") or v.get("id")) if isinstance(v, dict) else None
-        if not tid:
-            break
-
-        deadline = time.time() + 180
-        while time.time() < deadline:
-            time.sleep(0.8)
-            try:
-                rr = requests.get(
-                    f"{XSOLVER_BASE_URL}/task/{tid}",
-                    headers={"X-Api-Key": key},
-                    timeout=35,
-                )
-                vv = rr.json()
-            except Exception:
-                continue
-            tok = find_token(vv)
-            if tok:
-                return tok
-            if isinstance(vv, dict) and str(vv.get("status", "")).lower() in ("failed", "error"):
-                last_err = str(vv)[:120]
-                break
-
-    raise RuntimeError("xSolver error: " + str(last_err))
+        if isinstance(vv, dict) and str(vv.get("status", "")).lower() in ("failed", "error"):
+            raise RuntimeError("xSolver failed: " + str(vv)[:120])
+    raise RuntimeError("xSolver timeout")
 
 
 # ==============================================================================
@@ -565,10 +552,8 @@ PAGE_API = {
 
 
 def pick_state_from_server(sess, acc):
-    http, body = api_call(
-        sess, acc["user_key"], acc["data_key"],
-        "users/get-states/", token=acc.get("token", ""), referer="/register",
-    )
+    http, body = api_call(sess, acc["user_key"], acc["data_key"],
+                          "users/get-states/", token=acc.get("token", ""))
     states = body.get("states") if isinstance(body, dict) else None
     names = []
     if isinstance(states, list):
@@ -581,14 +566,12 @@ def pick_state_from_server(sess, acc):
                     if isinstance(v, str) and v.strip():
                         names.append(v.strip())
                         break
-    return random.choice(names) if names else "Bihar"
+    return random.choice(names) if names else "Maharashtra"
 
 
 def fetch_server_profile(sess, acc):
-    http, body = api_call(
-        sess, acc["user_key"], acc["data_key"],
-        "users/get-profile/", {}, token=acc.get("token", ""), timeout=25, referer="/create",
-    )
+    http, body = api_call(sess, acc["user_key"], acc["data_key"],
+                          "users/get-profile/", {}, token=acc.get("token", ""), timeout=25)
     if res_ok(http, body) and isinstance(body, dict):
         return body
     return {}
@@ -598,11 +581,10 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
     t0 = time.time()
     proxy = pick_proxy()
     sess = make_sess(proxy)
-    uk, dk, tok = str(acc["user_key"]), acc["data_key"], acc["token"]
+    uk, dk, tok = acc["user_key"], acc["data_key"], acc["token"]
 
     box.set("Checking server profile...", "🔄")
     prof = fetch_server_profile(sess, acc)
-    tlog("PROFILE", f"ph={mask_phone(acc['mobile'])} keys={list(prof.keys())[:8] if isinstance(prof, dict) else []}")
     server_upi = str(prof.get("upiId") or prof.get("upi_id") or prof.get("upi") or "").strip()
     server_name = str(prof.get("name") or "").strip()
     server_state = str(prof.get("state") or "").strip()
@@ -614,7 +596,6 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
 
     if server_upi:
         used_default_upi = True
-        tlog("UPI", f"ph={mask_phone(acc['mobile'])} server_upi_found=True")
         box.set(f"Server UPI found: {server_upi} (Default)", "💎")
     else:
         if not user_upi_input:
@@ -625,7 +606,7 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
         http, body = api_call(
             sess, uk, dk, "users/save-details/",
             {"name": want_name, "state": want_state, "upiId": active_upi},
-            token=tok, referer="/create",
+            token=tok,
         )
         msg = res_msg(http, body)
         if not res_ok(http, body):
@@ -640,7 +621,6 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
                     box.set("Profile already filled on server", "✅")
             elif is_upi_used_msg(msg):
                 box.set("UPI already used!", "🚫")
-                tlog("FAIL", f"ph={mask_phone(acc['mobile'])} tag=UPI_ALREADY_USED reason={msg[:180]}")
                 return "FAIL", {
                     "reason": msg,
                     "tag": "UPI ALREADY USED",
@@ -650,7 +630,6 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
                 }
             else:
                 box.set("Save details failed", "❌")
-                tlog("FAIL", f"ph={mask_phone(acc['mobile'])} tag=SAVE_DETAILS_FAILED reason={msg[:180]}")
                 return "FAIL", {
                     "reason": msg,
                     "tag": "SAVE DETAILS FAILED",
@@ -662,7 +641,7 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
             box.set("Profile & UPI saved", "✅")
 
     box.set("Selecting stick entry...", "🔄")
-    http, body = api_call(sess, uk, dk, "users/select-type/", {"type": "stick"}, token=tok, referer="/create")
+    http, body = api_call(sess, uk, dk, "users/select-type/", {"type": "stick"}, token=tok)
     if not res_ok(http, body):
         m = res_msg(http, body)
         if "already" not in m.lower():
@@ -677,17 +656,18 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
     nxt = next_of(body)
     box.set("Stick mode selected", "✅")
 
+    # Pre-check mood before submitting basic/place/friends (matches original prepare_account)
     box.set("Checking mood state...", "🔄")
-    hm, bm = api_call(sess, uk, dk, "users/get-moods/", token=tok, referer="/create")
+    hm, bm = api_call(sess, uk, dk, "users/get-moods/", token=tok)
     selected_mood = bm.get("selected") if isinstance(bm, dict) else None
     if not selected_mood:
-        _, bsel = api_call(sess, uk, dk, "users/select-mood/", {"mood": random.choice(MOODS)}, token=tok, referer="/create")
+        _, bsel = api_call(sess, uk, dk, "users/select-mood/", {"mood": random.choice(MOODS)}, token=tok)
         if isinstance(bsel, dict) and isinstance(bsel.get("next"), dict):
             nxt = bsel["next"]
     box.set("Mood ready", "✅")
 
     vibe, squad, fmin = "lowkey legends", "Silent Slay", 2
-    _, bo = api_call(sess, uk, dk, "users/get-options/", token=tok, referer="/create")
+    _, bo = api_call(sess, uk, dk, "users/get-options/", token=tok)
     if isinstance(bo, dict):
         sv = bo.get("squadVibes")
         names = bo.get("squadNames") or {}
@@ -718,17 +698,17 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
             return api_multipart(
                 sess, uk, dk, "users/submit-place/",
                 {"place": random.choice(PLACES), "activity": random.choice(ACTIVITIES)},
-                token=tok, media=media, referer="/create",
+                token=tok, media=media,
             )
         if ep == "users/submit-friends/":
             fr = [{"name": n} for n in random.sample(FRIEND_NAMES, fmin)]
             return api_multipart(
-                sess, uk, dk, "users/submit-friends/", {"friends": fr}, token=tok, media=media, referer="/create"
+                sess, uk, dk, "users/submit-friends/", {"friends": fr}, token=tok, media=media
             )
         return api_multipart(
             sess, uk, dk, "users/submit-basic/",
             {"name": want_name, "squadVibe": vibe, "squadName": squad},
-            token=tok, media=media, referer="/create",
+            token=tok, media=media,
         )
 
     nxt_ep = next_api({"next": nxt})
@@ -742,7 +722,7 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
             break
         msg_low = res_msg(http, body).lower()
         if "mood" in msg_low:
-            api_call(sess, uk, dk, "users/select-mood/", {"mood": random.choice(MOODS)}, token=tok, referer="/create")
+            api_call(sess, uk, dk, "users/select-mood/", {"mood": random.choice(MOODS)}, token=tok)
             pre_steps.append("mood")
             http, body = _do_pre_submit(cur_ep)
         elif "place details" in msg_low and cur_ep != "users/submit-place/":
@@ -759,9 +739,8 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
     if not res_ok(http, body):
         msg = res_msg(http, body)
         tag = "UPI ALREADY USED" if is_upi_used_msg(msg) else (
-            "DAILY LIMIT REACHED" if (is_limit_msg(msg) or "participation limit" in msg.lower()) else "SUBMIT FAILED"
+            "DAILY LIMIT REACHED" if is_limit_msg(msg) else "SUBMIT FAILED"
         )
-        tlog("SUBMIT_FAIL", f"ph={mask_phone(acc['mobile'])} ep={cur_ep} tag={tag} reason={msg[:200]}")
         box.set(tag, "❌")
         return "FAIL", {
             "reason": msg,
@@ -770,7 +749,6 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
             "mobile": acc["mobile"],
             "elapsed": time.time() - t0,
         }
-    tlog("STICK", f"ph={mask_phone(acc['mobile'])} ep={cur_ep} photo={photo_name} submitted=OK")
     box.set("Stick photo submitted", "✅")
 
     steps = list(pre_steps)
@@ -784,18 +762,26 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
             break
         if api == "users/select-mood/":
             box.set("Selecting mood...", "🎭")
-            http2, b2 = api_call(sess, uk, dk, api, {"mood": random.choice(MOODS)}, token=tok, referer="/create")
+            http2, b2 = api_call(sess, uk, dk, api, {"mood": random.choice(MOODS)}, token=tok)
             steps.append("mood")
+        elif api == "users/submit-basic-lite/":
+            box.set("Submitting squad lite...", "📝")
+            http2, b2 = api_call(
+                sess, uk, dk, api,
+                {"name": want_name, "squadVibe": vibe, "squadName": squad},
+                token=tok,
+            )
+            steps.append("basicLite")
         elif api == "users/submit-friends/":
             box.set("Submitting squad friends...", "👥")
             fr = [{"name": n} for n in random.sample(FRIEND_NAMES, fmin)]
-            http2, b2 = api_multipart(sess, uk, dk, api, {"friends": fr}, token=tok, media=media, referer="/create")
+            http2, b2 = api_multipart(sess, uk, dk, api, {"friends": fr}, token=tok, media=media)
             steps.append("friends")
         elif api == "users/select-persona/":
             box.set("Picking persona...", "✨")
             http2, b2 = api_call(
                 sess, uk, dk, api,
-                {"personas": [random.choice(PERSONAS) for _ in range(fmin)]}, token=tok, referer="/create"
+                {"personas": [random.choice(PERSONAS) for _ in range(fmin)]}, token=tok
             )
             steps.append("persona")
         elif api == "users/submit-place/":
@@ -803,21 +789,21 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
             http2, b2 = api_multipart(
                 sess, uk, dk, api,
                 {"place": random.choice(PLACES), "activity": random.choice(ACTIVITIES)},
-                token=tok, media=media, referer="/create",
+                token=tok, media=media,
             )
             steps.append("place")
         elif api == "users/confirm-rap-tag/":
             box.set("Confirming rap tag...", "🏷️")
             http2, b2 = api_call(
                 sess, uk, dk, api,
-                {"voice": random.choice(VOICES), "language": random.choice(LANGS)}, token=tok, referer="/create"
+                {"voice": random.choice(VOICES), "language": random.choice(LANGS)}, token=tok
             )
             steps.append("rapTag")
         elif api == "users/generate-rap/":
             box.set("Generating AI rap lyrics...", "🎙️")
             http2, b2 = (0, {})
             for _ in range(28):
-                http2, b2 = api_call(sess, uk, dk, api, {}, token=tok, timeout=45, referer="/create")
+                http2, b2 = api_call(sess, uk, dk, api, {}, token=tok, timeout=45)
                 rs = (b2.get("rapStatus") or "").lower() if isinstance(b2, dict) else ""
                 if rs in ("success", "failed", "skipped"):
                     break
@@ -875,7 +861,6 @@ def execute_stick_claim(bot, chat, uid, box, acc, user_upi_input=None):
         DB["total_cashback"] = int(DB.get("total_cashback") or 0) + amt_num
         save_db(DB)
 
-    tlog("CLAIM_OK", f"ph={mask_phone(acc['mobile'])} reward={reward_amt} steps={steps} elapsed={time.time()-t0:.1f}s")
     return "OK", {
         "mobile": acc["mobile"],
         "upi": active_upi,
@@ -1209,20 +1194,15 @@ def handle_text(bot, msg):
                 api_call(sess, uk, dk, "users/click-track/", {
                     "smoker": True, "rap": True, "ppConsent": "v1",
                     "marketingConsent": "v1", "tncConsent": "v1",
-                }, referer="/")
+                })
                 box.set("Session ready", "✅")
 
                 box.set("Solving Turnstile captcha...", "🔄")
                 tok = solve_turnstile(proxy=proxy)
-                tlog("TURNSTILE", f"solved len={len(tok)} head={tok[:16]}... proxy={bool(proxy)}")
                 box.set("Captcha solved", "✅")
 
                 box.set(f"Requesting OTP for {mask_phone(ph)}...", "🔄")
-                http, body = api_call(
-                    sess, uk, dk, "users/register/",
-                    {"mobile": ph, "token": tok}, timeout=35, referer="/login",
-                )
-                tlog("REGISTER", f"ph={mask_phone(ph)} http={http} sc={res_sc(http, body)} body={str(body)[:260]}")
+                http, body = api_call(sess, uk, dk, "users/register/", {"mobile": ph, "token": tok}, timeout=35)
                 if not res_ok(http, body):
                     raise RuntimeError(res_msg(http, body))
                 box.set("OTP sent! Enter OTP below:", "📩")
@@ -1268,7 +1248,7 @@ def handle_text(bot, msg):
                 sess = make_sess(pending.get("proxy"))
                 http, body = api_call(
                     sess, pending["user_key"], pending["data_key"],
-                    "users/verify-otp/", {"otp": otp}, referer="/verify-otp",
+                    "users/verify-otp/", {"otp": otp},
                 )
                 if not res_ok(http, body):
                     raise RuntimeError(res_msg(http, body))
@@ -1276,10 +1256,11 @@ def handle_text(bot, msg):
                 if not tok:
                     raise RuntimeError("Access token not returned by server")
                 uk = str(body.get("userKey") or pending["user_key"])
+                dk = str(body.get("dataKey") or pending["data_key"])
                 acc = {
                     "mobile": pending["mobile"],
                     "user_key": uk,
-                    "data_key": pending["data_key"],
+                    "data_key": dk,
                     "token": tok,
                 }
                 box.set("OTP verified", "✅")
@@ -1543,11 +1524,7 @@ def main():
     except Exception:
         pass
 
-    with LOCK:
-        p_on = bool(DB.get("proxy_enabled"))
-        p_cnt = len(DB.get("proxies", []))
-        key_set = bool((DB.get("xsolver_key") or XSOLVER_API_KEY).strip())
-    tlog("BOOT", f"SLAY 2.0 Stick-Only Bot started | owner={OWNER_ID} | data_dir={DATA_DIR} | proxy={p_on}({p_cnt}) | xsolver_key={key_set}")
+    print("SLAY 2.0 Stick-Only Bot started!", flush=True)
     while True:
         try:
             res = bot.tg("getUpdates", {
